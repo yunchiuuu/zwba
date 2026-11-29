@@ -142,8 +142,8 @@ lag_global   = 0                       # causal lag (frames)
 INCLUDED_BASELINE = 25.0   # minutes of baseline before drug onset in the GLM fit (= baseline length - EPOCH_DISCARD_MIN)
 CLIP_ABS_DZ       = 50.0               # |ΔZ| clipping threshold
 NULL_TAG          = "iaaft"            # "iaaft" or "shift"
-RESPONDER_NULL_THRESH = 99             # null percentile for responder cutoff
-PHASIC_RESPONDER_NULL_THRESH = 99          # IAAFT null percentile for the phasic d' responder validation
+RESPONDER_NULL_THRESH = 95             # null percentile for responder cutoff
+PHASIC_RESPONDER_NULL_THRESH = 95          # IAAFT null percentile for the phasic d' responder validation
 L_MIN = 10.0                           # plateau duration (minutes) for plateau-ΔZ
 
 

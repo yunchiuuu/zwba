@@ -3,11 +3,17 @@ TIME="${ZWBA_TIME:-1:00:00}"   # walltime; override per call: ZWBA_TIME=48:00:00
 # submit_tonic_overlap.sh
 # Usage (from repo root):
 #     bash chemogenetic/submit/submit_tonic_overlap.sh --config config_hcrt_trpv1_csn_120min
+#     ... --no-regions   skip the per-region breakdown
+#     ... --plot-only    redraw PNGs from the saved npz files
+#     ... --top-regions N  regions shown per sign (default 20)
 
 CONFIG=""
+EXTRA=""
 while [[ $# -gt 0 ]]; do
     case $1 in
         --config) CONFIG="$2"; shift 2 ;;
+        --no-regions|--plot-only) EXTRA="$EXTRA $1"; shift ;;
+        --top-regions) EXTRA="$EXTRA --top-regions $2"; shift 2 ;;
         *) echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -35,7 +41,7 @@ sbatch \
     --mem=16G \
     --output="${LOG_DIR}/${CONFIG}.log" \
     --time="$TIME" \
-    --wrap="$PYTHON chemogenetic/run/run_tonic_overlap.py --config $CONFIG" || { echo "ERROR: sbatch failed (message above). Nothing was submitted."; exit 1; }
+    --wrap="$PYTHON chemogenetic/run/run_tonic_overlap.py --config $CONFIG$EXTRA" || { echo "ERROR: sbatch failed (message above). Nothing was submitted."; exit 1; }
 
 echo "Submitted."
 echo "Log: ${LOG_DIR}/${CONFIG}.log"
