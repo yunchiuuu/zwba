@@ -44,7 +44,7 @@ bash chemogenetic/submit/status.sh --config config_<exp>
 | G2 | d′ null diagnostics | `bash chemogenetic/submit/submit_figures_dprime_null.sh --config config_<exp>` | G | real \|d′\| tail rises above the null in the expt fish and not in ctrl; **null SD spread** (p95/p5) is below ~3 |
 | H1 | tonic ΔZ figures | `bash chemogenetic/submit/submit_figures_tonic_dz.sh --config config_<exp>` | F1 | **argmax-window histogram** is not dominated by washout windows; σ-vs-\|ΔZ\| shows no flat-baseline cloud |
 | H2 (optional) | GLM figures | `bash chemogenetic/submit/submit_figures_glm.sh --config config_<exp>` | F2 | responder fraction in controls is near the false-positive rate (≈ 1 − p/100) |
-| I | maps (the kernel map needs F2) | `submit_temporal_intensity_map.sh`, `submit_temporal_zplanes.sh`, `submit_presence_maps.sh` (+ optional `submit_tonic_overlap.sh`), `submit_kernel_map.sh`, `submit_combined_fish_map.sh`, `submit_survey_by_regions.sh` | E, F1, G | per-fish N shown on the maps |
+| I | maps (the kernel map needs F2) | `submit_temporal_intensity_map.sh`, `submit_presence_maps.sh` (+ optional `submit_tonic_overlap.sh`, `submit_temporal_zplanes.sh`), `submit_kernel_map.sh`, `submit_combined_fish_map.sh`, `submit_survey_by_regions.sh` | E, F1, G | per-fish N shown on the maps |
 
 **The three responder methods in one line each** (full notes, null definitions and pros/cons: Part 4):
 - **F1** tonic ΔZ: top 5 % of |max ΔZ| per baseline-σ stratum, **per fish, rank-based, no null**; the responder fraction is fixed by p and carries no information.
@@ -530,7 +530,7 @@ bash chemogenetic/submit/submit_survey_by_regions.sh [--config config_<exp>] [--
 so a signed effect with opposite sign in different planes cancels. This script draws the same figure (reference row, CTRL | EXPT | EXPT − CTRL, seven windows,
 same colour scale) for single z planes, one PDF page per plane, for tonic ΔZ and phasic d′: `temporal_{dz,dprime}_zplanes_DS…_slab{S}_z{bins}.pdf`; page 1 shows the number of cells per z bin and
 the chosen planes. Two steps: the group volumes are saved as `temporal_group_volumes_DS…_clip….npz`, then the pages are drawn from that file.
-Options: `--z-bins 3,6,9,12` (coarse-z bins; bin k = template planes 2k, 2k+1), `--n-planes N` (default 6, spread over the bins that hold cells), `--slab N` (average N neighbouring bins),
+Options: `--z-bins 3,6,9,12` (coarse-z bins; bin k = template planes 2k, 2k+1) or `--z-bins all` (every bin that holds cells, one page each), `--n-planes N` (default 6, spread over the bins that hold cells), `--slab N` (average N neighbouring bins),
 `--plot-only` (choose other planes without recomputing). It needs the epoch arrays from `submit_temporal_intensity_map.sh` made with the current epochs and cell filter; fish with stale or missing caches are listed and left out.
 
 **Presence maps** (`run_presence_maps.py`): one file per method, parameters in the name, never overwriting each other:
@@ -547,6 +547,53 @@ and `--plot-only` (re-draw from the saved counts). The old `tonic_presence_map.p
 
 **Overlap** (`run_tonic_overlap.py`) writes `tonic_method_overlap_dz_top{p}_vs_glm_…` (`.npz`, `.csv`, `.png`): per fish and per sign the set sizes, Jaccard and the enrichment over
 chance (1 = chance; Jaccard alone is capped because the ΔZ set size is fixed by p), plus the number of sign-conflicting cells (POS in one method, NEG in the other).
+
+**Regional breakdown of the overlap** (same script, on by default; `--no-regions` skips it, `--plot-only` redraws, `--top-regions N`): each valid cell is assigned to the MapZebrain regions
+by a voxel lookup of `medoids_template_vox` in the full-resolution masks (`registration/300um_template/mapzebrain_in_template/*_in_template.nii.gz`, same masks as `run_survey_by_regions.py`;
+nested regions overlap, so a cell can count in several). Per fish, region and sign it counts `N_r` (valid cells), `n_dz`, `n_glm`, `n_both`. The figure plots the **share of the fish's overlap
+cells that lie in each region** (dots = fish, bars = group medians) against the **region's share of all valid cells** (dotted line). A region well above its dotted line holds shared cells beyond what
+cell density predicts. Writes `tonic_method_overlap_regions_dz_top{p}_vs_glm_…` (`.npz`, `.csv`, `.png`); the CSV also has the within-region enrichment. Fish with <30 overlap cells are not drawn
+(their share is too noisy); regions with <200 valid cells (median over fish) are not ranked. Group differences in the CSV are exploratory and uncorrected. If `ants` or the masks are missing the step
+prints a message and is skipped; the global overlap is still written.
+
+**Region contrast** (`run_region_contrast.py`, `submit_region_contrast.sh`; run after the overlap job, re-run the overlap job once first so its npz holds the whole-brain set sizes):
+does HCRT-TRPV1 change *where* tonic responders sit? Per fish, region, method (ΔZ, GLM) and sign: enrichment = region responder rate / whole-brain responder rate of the same fish
+(this removes the fixed 5 % ΔZ rate and the fish-to-fish GLM rate). CTRL vs HCRT-TRPV1 per region, fish = unit, rank-sum z and Mann-Whitney p (listed, not corrected per region). A region is *concordant*
+when both methods point the same way with |z| ≥ 1.96. Because the ΔZ and GLM sets share cells and regions are nested, the whole table is calibrated by permuting the group labels over fish
+(exact when ≤ 20 000 labelings) and counting concordant regions each time: **p(global)** is the chance of this many concordant regions under no group difference. Read p(global) first,
+the region list second. `--exclude TEXT` (repeatable) is the leave-out check (e.g. the two August-batch fish); the output name gets `_excl-…`. Files: `tonic_region_contrast_dz_top{p}_vs_glm_…[_excl-…]` (`.npz`, `.csv`, `.png`).
+
+**Trace check** (`run_trace_check.py`, `submit_trace_check.sh`; needs `f_tonic.npy`, `tonic_dz_max.npy`, the masks; 4 CPUs, 64 GB): are the overlap cells in one region (default hindbrain,
+`--region NAME`) physiology or drift / motion / a global signal? Per fish, three sets in the region: A = overlap POS, B = overlap NEG, C = controls (cells in no responder set, matched to A ∪ B on baseline σ).
+Traces are F_tonic z-scored on the cell's own baseline. The PDF has one page per fish (population means of A, B, C and all valid cells with the epochs shaded, example cells, heat maps sorted by ΔZ,
+a table); `…_summary.png` compares CTRL and HCRT-TRPV1 per set. Numbers (also in the `.csv`): `base_shift` (second minus first half of the baseline, in σ, signed by the cell's ΔZ sign),
+`trend→drug` (the baseline linear trend extrapolated to the middle of the drug epoch, same sign convention) and `trend/ΔZ`, the share of the drug-epoch change that the pre-drug trend alone predicts;
+`coherence` (mean pairwise correlation), `R² glob` (squared correlation with the all-cell mean), and the largest 30-s step of the mean trace with its time.
+**Selection bias to keep in mind:** ΔZ is measured against the baseline mean, so a pre-drug trend that continues into the drug epoch makes a cell look like a responder, and signing by ΔZ gives even control
+cells a positive `trend→drug`. Read A and B **against C**, not against zero. A shared step at one time in all traces (all valid cells, A, B and C alike) is motion or a global event; a drift that starts
+inside the baseline and is present in C too is slow drift. Files: `tonic_trace_check_<region>_dz_top{p}_vs_glm_…` (`.npz`, `.csv`, `.pdf`, `_summary.png`).
+Shared code for the region steps is in `chemogenetic/region_lookup.py` (mask loading and cell → region lookup).
+
+**Voxelwise difference map** (`run_voxel_difference.py`, `submit_voxel_difference.sh`; 4 CPUs, 32 GB, a few minutes to ~10 min): HCRT-TRPV1 − CTRL per voxel of the presence-map grid (DS 5,5,2), with a
+label-permutation null over fish. This is the test the N-fish presence maps cannot give (they are binary per fish, follow cell density, and have different N per row). Per fish, method (ΔZ, GLM) and sign, responders
+and valid cells are binned, Gaussian-smoothed (`--smooth`, default σ 2,2,1 voxels), and divided: rate = responders / valid cells; **enrichment** = rate / the fish's whole-brain rate (default, `--stat enrich`;
+`--stat frac` uses the plain rate). Only voxels where every fish has at least `--min-support` effective cells under the kernel are tested. A *patch* is a connected group of suprathreshold voxels (the standard statistics term is "cluster"; it has nothing to do with grouping cells by trace similarity). Statistic: Welch t, red = more responders in HCRT-TRPV1.
+Inference over the whole brain by permuting group labels over fish (exact when ≤ 20 000 labelings, i.e. all 8008 for 6 vs 10): **patch mass** (suprathreshold voxels, `--cft` two-sided p, default 0.01, 6-connected)
+with family-wise p from the distribution of the largest patch per labeling; the log also gives the voxel-level family-wise |t|. Three contrasts per sign: ΔZ, GLM and the **conjunction** (both methods above threshold with the
+same sign, statistic = the smaller t, permuted jointly). Look at the conjunction first: a drug-specific effect should appear in both methods. Files: `tonic_voxel_counts_…` (per-fish voxel counts), `tonic_voxel_diff_dz_top{p}_glm_…_{stat}_sm{σ}[_excl-…]`
+(`.npz` t maps, patch masks and permutation nulls; `.csv` the 10 largest patches per contrast and direction with n voxels, peak, centroid, family-wise p and the MapZebrain regions they overlap; `.png` max-|t| projections, opaque = family-wise p < 0.05).
+Caveats: (1) with `enrich`, a strong local effect raises that fish's whole-brain rate and so lowers enrichment everywhere else: weak "more in CTRL" patches elsewhere are then compositional, not real; use `--stat frac` as a cross-check.
+(2) The 12 contrasts (3 × sign × direction) are corrected within each, not between them. (3) ΔZ and GLM share cells, so the conjunction is not two independent replications. (4) Smoothing and the patch-forming threshold change patch extent; the result should not hinge on one setting
+(try `--smooth 3,3,1` and `--cft 0.005`). (5) A region found this way still needs an independent check (dose-response across HCRT-TRPV1 fish, anatomy). `--exclude TEXT` is the leave-out check.
+
+**Voxel-permutation patch traces** (`run_voxelperm_patch_traces.py`, `submit_voxelperm_patch_traces.sh`; run after the voxel difference): what the cells of a significant voxel patch do, per fish, **without any atlas mask** (cells are assigned to the patch by their template coordinates only,
+so registration-to-atlas errors do not matter). `--patch glm,neg,up` (default; method glm|dz|conj, sign pos|neg, direction up = more in HCRT-TRPV1 / down = more in CTRL), `--result enrich_sm2-2-1` (the voxel-difference file; `frac_sm2-2-1` for the `--stat frac` run),
+`--mark TEXT` (repeatable) marks fish, e.g. the August batch, with a star and dashed lines; nothing is excluded. Per fish: R = responders of the patch's method and sign inside the patch, D = the ΔZ responders, N = patch cells in no responder set (baseline-σ matched to R), all on F_tonic z-scored
+with the cell's own baseline. The PNG shows every fish's R mean trace (CTRL blue, HCRT-TRPV1 red, thick = group mean), the N traces (a local artefact would move N too), and per-fish dots: cells in the patch, responder enrichment for GLM and ΔZ, |ΔZ| of R, the pre-drug half-shift, and
+how each fish's R trace compares with the **CTRL template** (mean R trace of the CTRL fish, leave-one-out for CTRL fish): correlation (same time course?) and regression slope (same amplitude?). Reading: same shape and a larger slope in HCRT-TRPV1 means the same population with a bigger response; a different shape would be a different signal. The PDF has one page per fish
+(mean traces, example cells, heat map sorted by ΔZ, numbers); the CSV has the per-fish table. Files: `tonic_voxelperm_patch_traces_<patch>_<BASE>_<result>` (`.npz`, `.csv`, `.png`, `.pdf`).
+
+**Voxel-permutation patch, phasic** (`run_voxelperm_patch_phasic.py`, `submit_voxelperm_patch_phasic.sh`; same flags as the patch traces): the **F_phasic** of the same R / N / A cells of the patch over the whole 120 min (R and N are exactly the cells of the tonic patch-trace figure: same `--patch`, `--result`, `--seed`; rows are sorted by tonic ΔZ so a row is the same cell in both figures). F_phasic is z-scored with the cell's own baseline mean and σ (phasic d' convention). A mean across cells only shows what cells do *together* (a shared transient or shift), so the PNG also shows the **rolling RMS** of phasic z (`--rms-win`, default 60 s; 1 = baseline-like, >1 = more phasic activity than at baseline). PNG: R and N mean phasic traces per fish (CTRL blue, HCRT-TRPV1 red, thick = group mean, `--smooth` seconds display smoothing), rolling RMS of R and N, pooled heat maps (`--n-pool` rows per fish; R and N, CTRL and HCRT-TRPV1), and per-fish dots (RMS and mean phasic z in the drug epoch, R and N). PDF: one page per fish with mean traces (R, N, A), `--n-example` example cells and `--n-heat` heat-map rows of R and N. Dashed vertical line = drug onset (capsaicin arrives with the CSTR ramp); t = 0 is the start of imaging / laser on. Reading: a response of R at imaging start or at drug onset that is also in N is a property of the volume (sensory/arousal or imaging); one only in R is specific to the tonic responders; one only in HCRT-TRPV1 R is the candidate group difference. Files: `tonic_voxelperm_patch_phasic_<patch>_<BASE>_<result>` (`.npz`, `.csv`, `.png`, `.pdf`). Caveat: the first minutes of F_phasic can be affected by the decomposition's start-up (F_tonic uses a 600 s window), so check the t = 0 response against N before interpreting it.
 
 `submit_survey_by_regions.sh` without `--config` submits the three configs listed at the top of the script;
 any other arguments are passed to `run_survey_by_regions.py`. It needs `epoch_*.npy` and the MapZebrain masks
