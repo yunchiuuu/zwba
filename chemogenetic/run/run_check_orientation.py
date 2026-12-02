@@ -16,7 +16,8 @@ Usage (repo root):
     # decisive overlay (mask + responder dots on the outline, responder-map orientation):
     python chemogenetic/run/run_check_orientation.py --config config_hcrt_trpv1_csn_120min \\
         --regions telencephalon,medulla_oblongata --phasic-pos --z-bins 7,8,9
-    --axis-up high (default): high template y at the TOP of the picture;  low: the other way round. Ignored with --phasic-pos (uses the responder-map orientation).
+    By default the view matches brainmap / the temporal maps / the responder heat maps (origin="upper", rostral down,
+    telencephalon at the bottom). Pass --axis-up high only to deliberately flip to a rostral-up view.
 Output: dir_analysis/comparisons/<COMPARISON_TAG>/figures/check_orientation.png
 """
 import argparse, importlib, re, sys
@@ -31,7 +32,9 @@ sys.path.insert(0, str(REPO_ROOT))
 ap = argparse.ArgumentParser()
 ap.add_argument("--config", required=True)
 ap.add_argument("--regions", default="telencephalon,midbrain,medulla_oblongata")
-ap.add_argument("--axis-up", default="high", choices=["high", "low"])
+ap.add_argument("--axis-up", default="low", choices=["high", "low"],
+                help="viewing orientation. Default (low) renders origin='upper' — the SAME as brainmap / the temporal maps / the "
+                     "responder heat maps (template y downward, telencephalon at the bottom). Pass 'high' to flip to rostral-up.")
 ap.add_argument("--phasic-pos", action="store_true", help="overplot phasic-pos responder cells (the responder-map selection) as dots")
 ap.add_argument("--z-bins", default="all", help="coarse-z bins for the responder overlay, e.g. 7,8,9 (default all)")
 ap.add_argument("--fix", default="none", choices=["none", "y", "xy"],
@@ -66,7 +69,9 @@ if args.phasic_pos:                                             # same selection
 
 regs = load_region_masks(cfg)
 names = [r.strip() for r in args.regions.split(",") if r.strip()]
-origin = "upper" if args.phasic_pos else ("lower" if args.axis_up == "high" else "upper")
+# default origin="upper" — matches brainmap, the temporal maps and the responder heat maps (rostral down, telencephalon at the
+# bottom); --phasic-pos keeps that too. Pass --axis-up high only if you deliberately want a rostral-up view.
+origin = "lower" if args.axis_up == "high" else "upper"
 fig, axs = plt.subplots(1, len(names), figsize=(3.2 * len(names), 6), squeeze=False)
 def _fix_mask(m3):
     if args.fix == "y":
@@ -79,7 +84,10 @@ for ax, nm in zip(axs[0], names):
     k = find_region(regs, nm)
     m = _fix_mask(regs[k][1].reshape(BRAIN_SHAPE))
     yy = np.nonzero(m.any(axis=(0, 2)))[0]
-    print(f"{regs[k][0]:<35} atlas mask y range {yy.min()}–{yy.max()}, mean y {np.nonzero(m)[1].mean():.0f}   (template y runs 0–{Y - 1})")
+    zz = np.nonzero(m.any(axis=(0, 1)))[0]                     # template z planes the region occupies
+    zbins = sorted({int(p) // 2 for p in zz})                 # coarse-z bins (bin k = planes 2k, 2k+1) — pass these to --z-bins
+    print(f"{regs[k][0]:<35} y {yy.min()}–{yy.max()} (mean {np.nonzero(m)[1].mean():.0f}, runs 0–{Y - 1}) | "
+          f"z planes {zz.min()}–{zz.max()} → coarse-z bins {','.join(str(b) for b in zbins)}")
     ax.imshow(outline.T * 0.25, cmap="Greys", vmin=0, vmax=1, origin=origin, aspect="equal")
     ax.imshow(np.ma.masked_equal(m.any(axis=2).T, 0), cmap="autumn", alpha=0.6, origin=origin, aspect="equal")
     if resp_idx is not None:
@@ -89,7 +97,7 @@ for ax, nm in zip(axs[0], names):
         ax.set_xlabel(f"{sel.size} {nm} responders (black)", fontsize=7)
     ax.set_title(regs[k][0], fontsize=8); ax.set_xticks([]); ax.set_yticks([])
 fig.suptitle(f"atlas masks{' + phasic-pos responder dots' if args.phasic_pos else ''} on the outline of {fish[1]}; "
-             f"{'responder-map orientation (origin=upper)' if args.phasic_pos else ('template y up' if args.axis_up == 'high' else 'template y down')}; "
+             f"origin={origin} ({'rostral up' if origin == 'lower' else 'rostral down — as the responder maps / temporal maps'}); "
              f"mask correction --fix {args.fix}", fontsize=9)
 out = Path(cfg.comparison_fig_dir(cfg.dir_analysis, cfg.COMPARISON_TAG)); out.mkdir(parents=True, exist_ok=True)
 fig.savefig(out / "check_orientation.png", dpi=130, bbox_inches="tight")

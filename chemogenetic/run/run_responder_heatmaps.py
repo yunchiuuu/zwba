@@ -116,6 +116,8 @@ def _parse_bins(text):
 SMOOTH_N = max(int(round(args.smooth * EPOCHS.sampling_rate_hz)), 1)
 ZBINS = _parse_bins(args.z_bins)
 ZTAG = "all" if ZBINS is None else "-".join(str(b) for b in ZBINS)
+# all region files for one responder-type × z-planes run go in their own subfolder, e.g. figures/phasic-pos_z7-8-9/
+OUT_DIR = (FIG_DIR / f"{args.rtype.replace('_', '-')}_z{ZTAG}") if args.rtype else FIG_DIR
 ZTXT = ("all planes" if ZBINS is None else f"z bins {ZTAG} (template planes "
         + ", ".join(f"{DS_Z * b}–{DS_Z * b + DS_Z - 1}" for b in ZBINS) + ")")
 
@@ -270,10 +272,10 @@ def _box_compare(ax, cvals, evals, ylabel, title):
 
 
 def _plot(region):
-    z = np.load(str(FIG_DIR / f"{_stem(region)}.npz"))
+    z = np.load(str(OUT_DIR / f"{_stem(region)}.npz"))
     ids, grp, sr = z["ids"], z["groups"], float(z["sr"])
     title = f"{LABEL} | region: {region} | {ZTXT} | {args.config}"
-    out = FIG_DIR / f"{_stem(region)}.pdf"
+    out = OUT_DIR / f"{_stem(region)}.pdf"
     with PdfPages(str(out)) as pdf:
         # overview: responders-per-fish bar, per-fish mean traces, then two group-comparison box plots (count, d')
         fig = plt.figure(figsize=(11, 11.5))
@@ -393,11 +395,11 @@ def main():
         sys.exit("❌ give --regions (use --list-regions to see the names; 'wholebrain' = no region filter)")
     global SIGNAL, EFFECT, RESP, CRIT, LABEL, SIGNAME
     SIGNAL, EFFECT, RESP, CRIT, LABEL, SIGNAME = _type_info()
-    print(f"Config: {args.config}\n{LABEL} | {ZTXT} | regions: {', '.join(names)}\nOutput → {FIG_DIR}\n")
-    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"Config: {args.config}\n{LABEL} | {ZTXT} | regions: {', '.join(names)}\nOutput → {OUT_DIR}\n")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     regions_all = [] if (args.plot_only or names == ["wholebrain"]) else load_region_masks(cfg)
     for region in names:
-        npz = FIG_DIR / f"{_stem(region)}.npz"
+        npz = OUT_DIR / f"{_stem(region)}.npz"
         if not args.plot_only:
             print(f"── {region}")
             data = _extract(regions_all, region, FISH)

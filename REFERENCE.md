@@ -97,7 +97,7 @@ Three methods call "responders". They answer different questions, use different 
 things. The two nulls (F2, G) are **per fish and pooled over cells**: one fish's surrogate × sampled-cell values form one
 distribution and one scalar threshold T per fish; neither is per cell nor borrows from controls.
 
-| | **F1 tonic ΔZ** (default) | **F2 tonic GLM** (opt) | **G phasic d′** |
+| | **F1 tonic ΔZ** | **F2 tonic GLM** | **G phasic d′** |
 |---|---|---|---|
 | Question | biggest slow-level shift, either direction | slow level follows HCRT better than drift-only | fast activity changes baseline→drug |
 | Trace | `F_tonic` | `F_tonic` | `F_phasic` |
@@ -117,7 +117,7 @@ controls always have "responders".
 - *Pros:* unsupervised (finds non-HCRT-like responses), cheap, deterministic, equal set size across fish, σ strata stop low-noise cells dominating.
 - *Watch:* cannot say whether anything responded (compare ECDFs/region composition/maps, fish = unit); `max` includes washout windows 6–7 and window 5 (check argmax shares, H1); baseline σ is mostly slow drift so ΔZ isn't a pure noise-normalised effect size; the 20th-percentile filter makes pos/neg tails asymmetric; first 16-fish maps were diffuse (property of unsupervised top-5 %, not a bug). *Not built:* a control-calibrated cutoff that would make the fraction informative.
 
-### F2 — tonic GLM + IAAFT null on the regressor (optional)
+### F2 — tonic GLM + IAAFT null on the regressor
 Each cell's `F_tonic` fit with the HCRT regressor (ridge + drift basis) over `[drug_start − INCLUDED_BASELINE, end]`;
 ΔR² = full − drift-only. Null: replace the regressor with IAAFT surrogates, refit sampled cells, pool ΔR²; T = p99, one per fish.
 Responders ΔR² > T, sign from the predicted drug−baseline. **Supervised, per fish, not control-pooled.**
@@ -196,7 +196,7 @@ output so stale results are detected (d′/null/maps recompute themselves; the G
 `tonic_dz_meta.json`. Skipped when meta matches current epochs/filter/`TONIC_DZ_*`; `--overwrite`, `--fish`, `--exclude`, `--n-jobs`.
 Every run prints a per-fish argmax-window table and warns when >½ of a fish's cells peak in the last two (washout) windows.
 
-### F2 — tonic GLM (optional)
+### F2 — tonic GLM
 `submit_glm.sh` (default walltime 24 h). `run_glm.py` stages `cv, refit, ablation, null, responders` (default
 `refit,ablation,null,responders`, overwrite `responders`); `--overwrite`, `--exclude`, `--fish`. Needs `f_tonic.npy` for every
 fish (stops exit 2 if missing). Outputs under `glm/in{input_tag}_K{K}_drift{d}_lam{λ}_lag{l}/` + `tonic_{pos,neg}_glm_iaaft_nullp{N}_idxs.npy`.
@@ -260,7 +260,7 @@ cells (left strip = coarse-z bin with a legend), mean ± SD trace (black/grey), 
 the fish's valid-cell outline (DS 5×5×2; chosen z bins boxed on YZ). `--spatial-origin upper|lower` (default `upper` = brainmap /
 temporal-map orientation, telencephalon at the bottom; `lower` flips grey + cells together), `--sort effect|ap|z`, `--max-rows`,
 `--bin` s, `--vmax`, `--smooth` s (default 30; in the filename). `--min-cells` (5) fish get no traces. Two steps (`.npz` → PDF, `--plot-only`).
-Files `responder_heat_<type>_<region>_z<bins>_<criterion>_sm<S>s.{npz,pdf}`.
+Each run writes a subfolder per responder-type × z-planes combo: `comparisons/<TAG>/figures/<type>_z<bins>/` (e.g. `phasic-pos_z7-8-9/`), holding every region's `responder_heat_<type>_<region>_z<bins>_<criterion>_sm<S>s.{npz,pdf}`. To pick z bins for a ventral region (e.g. the hypothalamus), read its coarse-z bins off `run_check_orientation.py --regions <region>` (it prints each region's z-plane range → coarse-z bins), then pass those to `--z-bins`.
 
 **Overlap** (`run_tonic_overlap.py`): per fish and sign, set sizes, Jaccard, enrichment over chance, sign-conflicting cells.
 Regional breakdown on by default (`--no-regions`, `--plot-only`, `--top-regions N`): share of a fish's overlap cells per region

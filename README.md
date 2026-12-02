@@ -71,9 +71,10 @@ Everything lab-specific lives in the config (`dir_voluseg`, `dir_registration`, 
 
 ## 3. Main analysis run (stages A–H)
 
-Each stage is one command (`<exp>` = your config module name). `(opt)` = not part of the default run. Stages with existing
-outputs are skipped (`--overwrite` to redo). A failed fish never stops the batch; the job exits 1 and the end of the log lists
-failures. **C and D are independent (run together); F1 and G are independent.** Method notes (F1/F2/G): §Methods below / REFERENCE.
+Each stage is one command (`<exp>` = your config module name). Stages with existing outputs are skipped (`--overwrite` to redo).
+A failed fish never stops the batch; the job exits 1 and the end of the log lists failures. **C and D are independent (run
+together); F1 and G are independent.** F2 (GLM) needs the HCRT regressor set in the config (REFERENCE §GLM regressor).
+Method notes (F1/F2/G): the one-liners below / REFERENCE §Methods.
 
 |  | Stage — what it does | Command | Needs | Check before moving on |
 |---|---|---|---|---|
@@ -83,11 +84,11 @@ failures. **C and D are independent (run together); F1 and G are independent.** 
 | **D** | decompose → `F_tonic` / `F_phasic` + cell filter | `bash chemogenetic/submit/submit_decompose.sh --config config_<exp>` | B | **open every `decompose_QC.png`**; filter counts sane |
 | **E** | medoids → template coordinates | `bash chemogenetic/submit/submit_medoids.sh --config config_<exp>` | C | status ✔ in `med` |
 | **F1** | tonic ΔZ responders (top-5 % \|max ΔZ\|) | `bash chemogenetic/submit/submit_tonic_dz.sh --config config_<exp>` | D | log ends `✅ … 0 failed`; argmax shares not washout-dominated |
-| **F2** (opt) | tonic GLM responders (HCRT regressor + IAAFT null) | `bash chemogenetic/submit/submit_glm.sh --config config_<exp>` | D + regressor | log ends `✅ … 0 failed` |
+| **F2** | tonic GLM responders (HCRT regressor + IAAFT null) | `bash chemogenetic/submit/submit_glm.sh --config config_<exp>` | D + regressor | log ends `✅ … 0 failed` |
 | **G** | phasic d′ responders (per-fish IAAFT null) + figures | `bash chemogenetic/submit/submit_dprime.sh --config config_<exp>` | D | log ends `✅ …`; per-fish T in a similar range |
 | **G2** | d′ null diagnostics | `bash chemogenetic/submit/submit_figures_dprime_null.sh --config config_<exp>` | G | real \|d′\| tail above null in expt not ctrl; null-SD spread <~3 |
 | **H1** | tonic ΔZ figures (ECDFs — the group comparison) | `bash chemogenetic/submit/submit_figures_tonic_dz.sh --config config_<exp>` | F1 | argmax histogram not washout-dominated; no flat-baseline σ cloud |
-| **H2** (opt) | GLM figures | `bash chemogenetic/submit/submit_figures_glm.sh --config config_<exp>` | F2 | control responder fraction ≈ 1 − p/100 |
+| **H2** | GLM figures | `bash chemogenetic/submit/submit_figures_glm.sh --config config_<exp>` | F2 | control responder fraction ≈ 1 − p/100 |
 | **I** | maps + group statistics (see §4) | several — §4 | E, F1, G | per-fish N shown on the maps |
 
 Stage B is one job per fish (never more than one fish per process — Spark):
@@ -99,7 +100,7 @@ sbatch --job-name=voluseg_<fish> --cpus-per-task=24 --mem=200G --time=8:00:00 \
 
 The three responder methods, one line each (full notes: REFERENCE §Methods):
 - **F1 tonic ΔZ** — top 5 % of |max ΔZ| per baseline-σ stratum, **per fish, rank-based, no null**. Fraction is fixed by p → carries no information; compare groups by ECDF / region composition / maps, never by count.
-- **F2 tonic GLM** (opt) — supervised by the HCRT regressor, per-fish IAAFT null, one threshold per fish.
+- **F2 tonic GLM** — supervised by the HCRT regressor, per-fish IAAFT null, one threshold per fish.
 - **G phasic d′** — per-fish IAAFT null on the baseline/drug label, one threshold per fish. Control fish sit above the nominal 1 % (label-shuffle assumes stationarity) — read them as the empirical floor.
 
 ---
@@ -111,7 +112,7 @@ All need `medoids_template_vox.npy` (stage E). Optional unless noted. Full descr
 ```bash
 # Core maps
 bash chemogenetic/submit/submit_temporal_intensity_map.sh --config config_<exp>   # epoch_dz/dprime.npy + per-window maps (run FIRST; others read its caches)
-bash chemogenetic/submit/submit_presence_maps.sh          --config config_<exp>   # N-fish presence maps (ΔZ, GLM if run, phasic d′)
+bash chemogenetic/submit/submit_presence_maps.sh          --config config_<exp>   # N-fish presence maps (ΔZ, GLM, phasic d′)
 bash chemogenetic/submit/submit_combined_fish_map.sh      --config config_<exp>   # recommended: every fish one row, 7 windows (ΔZ + d′)
 
 # Look closer: single z-planes, per-fish, responder-cell traces
@@ -181,7 +182,7 @@ Where figures land: **per-fish** in `{dir_analysis}/{proj}/{expt}/figures/` (or 
 | `phasic_dprime_null_thresholds_p{N}.png` | G2 | T per fish, T vs the width of real d′, fraction vs T |
 | `phasic_dprime_null_vs_real_p{N}.png` | G2 | per fish, real vs null \|d′\| survival curves |
 | `phasic_dprime_null_heterogeneity_p{N}.png` | G2 | spread of the per-cell null SD (p95/p5 > ~3 = one T per fish too coarse) |
-| GLM figures (opt) | H2 | mean traces, responder-fraction boxplot, ΔZ-amplitude boxplot (control fraction ≈ 1 − p/100) |
+| GLM figures | H2 | mean traces, responder-fraction boxplot, ΔZ-amplitude boxplot (control fraction ≈ 1 − p/100) |
 
 **Maps (group level)**
 
@@ -193,7 +194,7 @@ Where figures land: **per-fish** in `{dir_analysis}/{proj}/{expt}/figures/` (or 
 | `tonic_dz_presence_map_top{p}.png` | `submit_presence_maps.sh` | N-fish count of ΔZ responders per voxel (F1) |
 | `tonic_glm_presence_map_…nullp{N}.png` | `submit_presence_maps.sh` | same for GLM responders (F2) |
 | `phasic_dprime_presence_map_…nullp{N}.png` | `submit_presence_maps.sh` | same for phasic d′ responders (G) |
-| `responder_heat_{type}_{region}_z{bins}_{crit}_sm{S}s.pdf` | `submit_responder_heatmaps.sh` | per region: page 1 = per-fish counts, mean traces, fraction + whole-region d′ boxplots (MWU); then one page/fish = heat map + mean±SD + XY/YZ projections |
+| `{type}_z{bins}/responder_heat_{type}_{region}_z{bins}_{crit}_sm{S}s.pdf` | `submit_responder_heatmaps.sh` | per region: page 1 = per-fish counts, mean traces, fraction + whole-region d′ boxplots (MWU); then one page/fish = heat map + mean±SD + XY/YZ projections |
 | survey-by-regions figures | `submit_survey_by_regions.sh` | per-region ΔZ / d′ summaries + quadrant plots (`survey_by_regions/`) |
 | kernel maps | `submit_kernel_map.sh` | GLM kernel-shape maps (needs F2) |
 
