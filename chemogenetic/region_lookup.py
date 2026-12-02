@@ -39,6 +39,11 @@ def load_region_masks(cfg, brain_shape=BRAIN_SHAPE):
         arr = ants.image_read(str(mf), pixeltype="float").numpy()
         if arr.shape != tuple(brain_shape):
             continue
+        # A-P/L-R alignment: the MapZebrain masks come out of register_mapzebrain_to_template.py 180 deg rotated in XY
+        # relative to the cell coordinates (which get rot90 k=2 via rotate_medoids / load_volume_mean). Undo that here so a
+        # cell's flat_voxel indexes the right mask. Verified with run_check_orientation.py --phasic-pos --fix xy (telencephalon
+        # mask lands on the rostral forebrain, medulla on the caudal hindbrain). Applied once here => every region analysis is correct.
+        arr = arr[::-1, ::-1, :]
         m = arr > 0
         if m.any():
             out.append((mf.name.replace("_in_template.nii.gz", ""), m.reshape(-1)))

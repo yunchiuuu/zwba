@@ -2,7 +2,7 @@
 TIME="${ZWBA_TIME:-3:00:00}"   # walltime; override per call: ZWBA_TIME=48:00:00 bash ...
 # submit_combined_fish_map.sh
 # Usage (from repo root):
-#     bash chemogenetic/submit/submit_combined_fish_map.sh --config config_hcrt_trpv1_pooled_csn_120min
+#     bash chemogenetic/submit/submit_combined_fish_map.sh --config config_hcrt_trpv1_csn_120min
 
 CONFIG=""
 while [[ $# -gt 0 ]]; do

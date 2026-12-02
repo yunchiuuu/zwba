@@ -10,6 +10,8 @@ TIME="${ZWBA_TIME:-2:00:00}"   # walltime; override per call: ZWBA_TIME=48:00:00
 #     ... --z-bins 3,6,9,12,15,18 --slab 1        choose the planes (coarse-z bins)
 #     ... --z-bins all                            every z bin that holds cells (one page each)
 #     ... --n-planes 8                            number of evenly spaced planes (default 6)
+#     ... --per-fish                              also one PDF per metric with every fish as a row (CTRL first), one page per plane
+#     ... --skip-group                            leave out the group pages (CTRL | EXPT | EXPT − CTRL)
 #     ... --plot-only                             redraw from the saved volumes (other planes, no recompute)
 
 # ── Parse --config argument ───────────────────────────────────────────────────
@@ -19,7 +21,7 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         --config) CONFIG="$2"; shift 2 ;;
         --z-bins|--n-planes|--slab|--n-jobs) EXTRA="$EXTRA $1 $2"; shift 2 ;;
-        --plot-only) EXTRA="$EXTRA --plot-only"; shift ;;
+        --plot-only|--per-fish|--skip-group) EXTRA="$EXTRA $1"; shift ;;
         *) echo "Unknown argument: $1"; exit 1 ;;
     esac
 done

@@ -2,14 +2,16 @@
 run_combined_fish_map.py
 ========================
 Combine individual fish temporal ΔZ maps into:
-    1. combined_temporal_dz.png  — all fish stacked, one row per fish
-    2. combined_temporal_dz.pdf  — one fish per page (for detailed inspection)
+    1. temporal_dz_combined_fish.png  — all fish stacked, one row per fish
+    2. temporal_dz_combined_fish.pdf  — one fish per page (for detailed inspection)
+(and the same two files for phasic d′: temporal_dprime_combined_fish.{png,pdf}; the "temporal_" prefix sorts them next to
+the other temporal maps in the figures folder)
 
 Rows = fish, Cols = time windows.
 Group boundaries (main vs inj cohort) marked with a horizontal separator.
 
-Usage:
-    python run_combined_fish_map.py --config config_hcrt_trpv1_pooled_csn_120min
+Usage (needs epoch_dz.npy / epoch_dprime.npy from run_temporal_intensity_map.py):
+    python chemogenetic/run/run_combined_fish_map.py --config config_hcrt_trpv1_csn_120min
 
 Location:
     ~/zwba/chemogenetic/run/run_combined_fish_map.py
@@ -235,13 +237,13 @@ for metric, mcfg in METRICS.items():
         fontsize=10, fontweight="bold",
     )
 
-    png_out = out_dir / f"combined_temporal_{suffix}.png"
+    png_out = out_dir / f"temporal_{suffix}_combined_fish.png"
     fig.savefig(str(png_out), dpi=200, bbox_inches="tight")
     plt.close(fig)
     print(f"  ✅ PNG → {png_out}")
 
     # ── 2. PER-FISH PDF ───────────────────────────────────────────────────────
-    pdf_out = out_dir / f"combined_temporal_{suffix}.pdf"
+    pdf_out = out_dir / f"temporal_{suffix}_combined_fish.pdf"
     with PdfPages(str(pdf_out)) as pdf:
         for fish, group_tag, metric_vols, n_ok in all_fish_data:
             proj_id, expt_id = fish
