@@ -47,6 +47,7 @@ import numpy as np
 from tqdm.auto import tqdm
 
 from utils.data_io import fish_dir
+from chemogenetic.cell_filter import load_cell_valid, mask_rows
 from chemogenetic.drug_regressor import build_drug_regressor, delta_signal
 
 
@@ -665,6 +666,7 @@ def ablation_one_fish(fish, dir_analysis, sampling_rate_hz,
 
     Ft = np.load(str(Ft_path), mmap_mode="r")
     n_cells, Tfull = Ft.shape
+    valid, valid_sha = load_cell_valid(base_dir, expected_n_cells=n_cells)
 
     if u_ext is not None:
         C_full  = np.asarray(u_ext, dtype=np.float32).reshape(-1)[:Tfull]
@@ -710,6 +712,7 @@ def ablation_one_fish(fish, dir_analysis, sampling_rate_hz,
         gc.collect()
 
     dR2 = (r2_full - r2_drift).astype(np.float32)
+    dR2 = mask_rows(dR2, valid)        # cells excluded by cell_valid.npy -> NaN (never responders)
     np.save(str(dR2_path), dR2)
 
     with open(str(run_dir / "RUN_META_ABLATION.json"), "w") as f:
@@ -718,9 +721,12 @@ def ablation_one_fish(fish, dir_analysis, sampling_rate_hz,
                    "K_global": int(K_global), "drift_global": int(drift_global),
                    "lam_global": float(lam_global), "Tfit": int(Tfit),
                    "fit_start": int(fit_start), "fit_end": int(fit_end),
-                   "sampling_rate_hz": float(sampling_rate_hz)}, f, indent=2)
+                   "sampling_rate_hz": float(sampling_rate_hz),
+                   "cell_valid_sha": valid_sha,
+                   "n_cells_excluded": int((~valid).sum())}, f, indent=2)
 
-    print(f"✅ {expt_ID}: ablation done | ΔR² p99={float(np.nanpercentile(dR2, 99)):.4f}")
+    print(f"✅ {expt_ID}: ablation done | {int((~valid).sum()):,} excluded cells -> NaN | "
+          f"ΔR² p99={float(np.nanpercentile(dR2, 99)):.4f}")
     del Ft, Y_fit, C_full, dC_full, u_fit, B, Xd_z, W_drift, r2_drift, r2_full, dR2
     gc.collect()
     return {"fish": fish, "status": "ok_ablation"}
@@ -803,12 +809,24 @@ def iaaft_null_one_fish(fish, dir_analysis, sampling_rate_hz,
         print(f"⏩ {expt_ID}: IAAFT null exists, skipping.")
         return {"fish": fish, "status": f"skipped_null_{NULL_TAG}"}
 
+    if (not overwrite and not thresh_path.exists()
+            and all(p.exists() for p in [null_path, idx_path, meta_path])):
+        # The surrogate distribution is already on disk (computed for another percentile):
+        # read the requested percentile off it instead of re-running 200 surrogates.
+        thr = float(np.nanpercentile(np.load(str(null_path)).reshape(-1), int(null_percentile)))
+        np.save(str(thresh_path), np.array(thr, dtype=np.float32))
+        print(f"ℹ️  {expt_ID}: null distribution exists; derived p{int(null_percentile)} "
+              f"threshold {thr:.6g} from it (no surrogates re-run)")
+        return {"fish": fish, "status": f"derived_null_thresh_p{int(null_percentile)}",
+                "thresh": thr}
+
     Ft_path = base_dir / "f_tonic.npy"
     if not Ft_path.exists():
         raise FileNotFoundError(f"Missing F_tonic: {Ft_path}")
 
     Ft = np.load(str(Ft_path), mmap_mode="r")
     n_cells, Tfull = Ft.shape
+    valid, valid_sha = load_cell_valid(base_dir, expected_n_cells=n_cells)
 
     if u_ext is not None:
         C_full  = np.asarray(u_ext, dtype=np.float32).reshape(-1)[:Tfull]
@@ -826,8 +844,11 @@ def iaaft_null_one_fish(fish, dir_analysis, sampling_rate_hz,
     Tfit  = fit_end - fit_start
     u_fit = _select_input(C_full, dC_full, input_tag, fit_start, fit_end, lag_global)
     rng = np.random.default_rng(seed)
-    n_null = int(min(n_cells_null, n_cells))
-    idx_null = np.sort(rng.choice(n_cells, size=n_null, replace=False))
+    valid_idx = np.flatnonzero(valid)                  # null cells are drawn from valid cells only
+    if valid_idx.size == 0:
+        raise ValueError(f"{expt_ID}: no valid cells (cell_valid.npy excludes every cell)")
+    n_null = int(min(n_cells_null, valid_idx.size))
+    idx_null = np.sort(rng.choice(valid_idx, size=n_null, replace=False))
     np.save(str(idx_path), idx_null.astype(np.int64))
 
     Y_null = np.asarray(Ft[idx_null, fit_start:fit_end], dtype=np.float32)
@@ -871,8 +892,11 @@ def iaaft_null_one_fish(fish, dir_analysis, sampling_rate_hz,
                    "n_surrogates": int(n_surrogates), "n_iter_iaaft": int(n_iter_iaaft),
                    "n_cells_null_used": int(n_null), "null_percentile": int(null_percentile),
                    "seed": int(seed), "sampling_rate_hz": float(sampling_rate_hz),
+                   "cell_valid_sha": valid_sha,
                    "Tfit": int(Tfit), "fit_start": int(fit_start), "fit_end": int(fit_end),
-                   "drug_uM": float(drug_uM), "V_ml": float(V_ml), "Q_ml_min": float(Q_ml_min)},
+                   "drug_uM": None if drug_uM is None else float(drug_uM),
+                   "V_ml": None if V_ml is None else float(V_ml),
+                   "Q_ml_min": None if Q_ml_min is None else float(Q_ml_min)},
                   f, indent=2)
 
     print(f"✅ {expt_ID}: IAAFT null done | thr(p{null_percentile})={thr:.6f}")
@@ -896,7 +920,7 @@ def _window_frames(sr_hz, t0_min, t1_min, Tfit):
 def save_responder_idx(fish, dir_analysis, sampling_rate_hz,
                         K_global, drift_global, lam_global,
                         input_tag="C", lag_global=0,
-                        null_tag="iaaft", null_percentile=95,
+                        null_tag="iaaft", null_percentile=99,
                         baseline_win_min=(0.0, 15.0),
                         drug_win_min=(30.0, 45.0),
                         yhat_sign_eps=0.0, chunk_cells=20000,
@@ -931,14 +955,41 @@ def save_responder_idx(fish, dir_analysis, sampling_rate_hz,
     _, _, thresh_path, _ = _null_output_paths(run_dir, null_tag, null_percentile)
 
     if not dR2_path.exists():
-        raise FileNotFoundError(f"Missing ΔR²: {dR2_path}")
+        raise FileNotFoundError(
+            f"Missing ΔR² for {expt_ID}: {dR2_path}\n"
+            f"  Run the GLM fit stages first: run_glm.py --stages refit,ablation")
     if not thresh_path.exists():
-        raise FileNotFoundError(f"Missing null threshold: {thresh_path}")
+        # The null distribution is saved once; any percentile can be read off it without
+        # re-running the surrogates (same computation as iaaft_null_one_fish).
+        null_dist_path = _null_output_paths(run_dir, null_tag, null_percentile)[0]
+        if not null_dist_path.exists():
+            raise FileNotFoundError(
+                f"Missing null for {expt_ID}: neither {thresh_path.name} nor "
+                f"{null_dist_path.name} exists in {run_dir}\n"
+                f"  Run: run_glm.py --stages null")
+        thr_derived = float(np.nanpercentile(np.load(str(null_dist_path)).reshape(-1), ptag))
+        np.save(str(thresh_path), np.array(thr_derived, dtype=np.float32))
+        print(f"ℹ️  {expt_ID}: derived p{ptag} threshold {thr_derived:.6g} from the saved "
+              f"null distribution ({null_dist_path.name}); saved {thresh_path.name}")
 
     dR2_real = np.load(str(dR2_path)).astype(np.float32).ravel()
     thr      = float(np.load(str(thresh_path)))
 
-    is_resp  = np.isfinite(dR2_real) & (dR2_real > thr)
+    valid, valid_sha = load_cell_valid(base_dir, expected_n_cells=dR2_real.size)
+    for tag, mp in (("ablation (ΔR²)", run_dir / "RUN_META_ABLATION.json"),
+                    ("IAAFT null",     _null_output_paths(run_dir, null_tag, null_percentile)[3])):
+        if mp.exists():
+            try:
+                made_with = json.loads(mp.read_text()).get("cell_valid_sha")
+            except Exception:            # noqa: BLE001
+                made_with = None
+            if made_with != valid_sha:
+                raise ValueError(
+                    f"{expt_ID}: the {tag} in {run_dir.name} was made without / with a different "
+                    f"cell filter than the current cell_valid.npy. Re-run: run_glm.py --stages "
+                    f"ablation,null,responders --overwrite ablation,null,responders")
+
+    is_resp  = valid & np.isfinite(dR2_real) & (dR2_real > thr)
     resp_idx = np.where(is_resp)[0]
     n_resp   = resp_idx.size
     n_cells  = dR2_real.size

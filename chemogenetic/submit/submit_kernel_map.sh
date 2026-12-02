@@ -1,4 +1,5 @@
 #!/bin/bash
+TIME="${ZWBA_TIME:-3:00:00}"   # walltime; override per call: ZWBA_TIME=48:00:00 bash ...
 # submit_kernel_map.sh
 # Usage (from repo root):
 #     bash chemogenetic/submit/submit_kernel_map.sh --config config_hcrt_trpv1_csn_120min
@@ -20,7 +21,8 @@ import sys
 sys.path.insert(0, 'chemogenetic/config')
 from ${CONFIG} import PYTHON_BIN
 print(PYTHON_BIN)
-")
+") || { echo "ERROR: could not read PYTHON_BIN from chemogenetic/config/${CONFIG}.py (run from the repo root; check the config name)"; exit 1; }
+[ -x "$PYTHON" ] || { echo "ERROR: PYTHON_BIN does not exist or is not executable: $PYTHON  (set PYTHON_BIN in your config)"; exit 1; }
 
 LOG_DIR="logs/kernel_map"
 mkdir -p "$LOG_DIR"
@@ -32,7 +34,8 @@ sbatch \
     --cpus-per-task=4 \
     --mem=64G \
     --output="${LOG_DIR}/${CONFIG}.log" \
-    --wrap="$PYTHON chemogenetic/run/run_kernel_map.py --config $CONFIG"
+    --time="$TIME" \
+    --wrap="$PYTHON chemogenetic/run/run_kernel_map.py --config $CONFIG" || { echo "ERROR: sbatch failed (message above). Nothing was submitted."; exit 1; }
 
 echo "Submitted."
 echo "Log: ${LOG_DIR}/${CONFIG}.log"

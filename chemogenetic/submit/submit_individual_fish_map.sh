@@ -1,4 +1,5 @@
 #!/bin/bash
+TIME="${ZWBA_TIME:-3:00:00}"   # walltime; override per call: ZWBA_TIME=48:00:00 bash ...
 # submit_individual_fish_map.sh
 # ==============================
 # Submit individual fish brain map job.
@@ -24,8 +25,10 @@ import sys
 sys.path.insert(0, 'chemogenetic/config')
 from ${CONFIG} import PYTHON_BIN
 print(PYTHON_BIN)
-")
+") || { echo "ERROR: could not read PYTHON_BIN from chemogenetic/config/${CONFIG}.py (run from the repo root; check the config name)"; exit 1; }
+[ -x "$PYTHON" ] || { echo "ERROR: PYTHON_BIN does not exist or is not executable: $PYTHON  (set PYTHON_BIN in your config)"; exit 1; }
 
+[ -f "chemogenetic/run/run_individual_fish_map.py" ] || { echo "ERROR: chemogenetic/run/run_individual_fish_map.py is not in the repo (see README 'Known issues')"; exit 1; }
 LOG_DIR="logs/individual_fish_map"
 mkdir -p "$LOG_DIR"
 
@@ -36,7 +39,8 @@ sbatch \
     --cpus-per-task=8 \
     --mem=64G \
     --output="${LOG_DIR}/${CONFIG}.log" \
-    --wrap="$PYTHON chemogenetic/run/run_individual_fish_map.py --config $CONFIG"
+    --time="$TIME" \
+    --wrap="$PYTHON chemogenetic/run/run_individual_fish_map.py --config $CONFIG" || { echo "ERROR: sbatch failed (message above). Nothing was submitted."; exit 1; }
 
 echo "Submitted."
 echo "Monitor: squeue -u \$USER"

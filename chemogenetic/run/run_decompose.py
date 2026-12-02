@@ -4,13 +4,21 @@ run_decompose.py
 SLURM entry point: compute F_tonic and F_phasic for all fish.
 
 Reads raw voluseg HDF5 from dir_voluseg, writes .npy arrays to dir_analysis.
-Skips any fish where outputs already exist (set overwrite=True to force).
+Skips any fish where outputs already exist (OVERWRITE_TONIC / OVERWRITE_PHASIC / OVERWRITE_CELL_VALID).
 
 Pipeline per fish:
     Step 0: estimate camera background F_dark from raw volume corner patches
     Step 1: load voluseg traces, subtract F_dark → F_corrected
     Step 2: compute F_tonic (sliding percentile of F_corrected)
     Step 3: compute F_phasic (F_corrected - F_tonic) / F_tonic
+    Step 4: cell filter -> cell_valid.npy (bool mask; F_tonic / F_phasic are NOT modified).
+            Built from the baseline epoch of F_tonic (see chemogenetic/cell_filter.py). Runs for
+            every fish, also when F_tonic / F_phasic already exist (steps 0-3 are then skipped).
+    Step 5: QC figure (top-5 |ΔZ| cells are picked among the valid cells)
+
+Failure handling: every fish is attempted; a failing fish is reported with its traceback,
+the other fish still run, and the job exits with code 1 (SLURM shows FAILED) at the end.
+Recording length is checked against the config (wash_end) for every fish.
 
 Usage
 -----
@@ -62,6 +70,9 @@ baseline_end        = cfg.baseline_end
 drug_start          = cfg.drug_start
 drug_end            = cfg.drug_end
 from utils.data_io import fish_dir, read_data
+from utils.run_guard import RunGuard, PipelineError, require_paths, run_main, setup_or_exit
+from chemogenetic.epochs import get_epochs
+from chemogenetic.cell_filter import ensure_cell_valid, filter_params
 from utils.preprocess import (
     compute_f_tonic,
     compute_f_phasic,
@@ -74,6 +85,7 @@ from utils.preprocess import (
 # ============================================================
 OVERWRITE_TONIC  = False
 OVERWRITE_PHASIC = False
+OVERWRITE_CELL_VALID = False   # the mask is also rebuilt automatically when its inputs change
 
 DENOM_MODE   = "legacy"    # "legacy" (matches notebook) or "fixed_floor"
 EPS_FLOOR    = 1e-6
@@ -87,12 +99,14 @@ N_BG_VOLUMES = 100    # number of evenly-spaced volumes to sample
 BG_PATCH_SIZE = 10    # corner patch size in pixels (10x10)
 
 
+# Analysis epochs (config-driven): first EPOCH_DISCARD_MIN of each phase discarded.
+EPOCHS = setup_or_exit(get_epochs, cfg)
+
 # ============================================================
 # DECOMPOSITION QC
 # ============================================================
-BL_START_VOL = 1200   # vol 1200 = 20 min — skip habituation transient
 
-def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path):
+def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path, valid=None):
     """
     Save a decomposition QC figure for one fish.
 
@@ -101,8 +115,10 @@ def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path):
         Row 1: top-5 tonic-ΔZ cells, overlapping z-scored traces
                 (F_tonic left | F_phasic right, same 5 cells)
 
-    Cell selection: subsample 20K cells, compute ΔZ = (μ_drug - μ_bl) / σ_bl,
-    pick top 5 by |ΔZ|. Z-score uses baseline vols BL_START_VOL:baseline_end.
+    Cell selection: subsample 20K cells (valid cells only when `valid` is given, so degenerate
+    cells excluded by the cell filter cannot dominate the panels), compute
+    ΔZ = (μ_drug - μ_bl) / σ_bl, pick top 5 by |ΔZ|. Baseline / drug windows = EPOCHS (first EPOCH_DISCARD_MIN of each
+    phase discarded).
     Loads from disk — never re-runs decomposition.
     """
     import matplotlib
@@ -118,14 +134,17 @@ def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path):
     n_cells, T = Ft.shape
     t = np.arange(T) / (60 * sampling_rate_hz)       # minutes
 
-    bl_s = BL_START_VOL
-    bl_e = int(baseline_end)
-    dr_s = int(drug_start)
-    dr_e = int(drug_end)
+    bl_s, bl_e = EPOCHS.baseline
+    dr_s, dr_e = EPOCHS.drug
+    drug_on = int(drug_start)      # epoch lines mark the real drug onset / end
 
     # ── find top-5 tonic-ΔZ cells via subsample ───────────────────────
     rng  = np.random.default_rng(42)
-    sub  = rng.choice(n_cells, size=min(20_000, n_cells), replace=False)
+    pool = np.flatnonzero(valid) if valid is not None else np.arange(n_cells)
+    if pool.size == 0:
+        print("  ⚠️  QC skipped — no valid cells")
+        return
+    sub  = np.sort(rng.choice(pool, size=min(20_000, pool.size), replace=False))
 
     Ft_sub = Ft[sub].astype(np.float32)
     mu_bl  = Ft_sub[:, bl_s:bl_e].mean(axis=1)
@@ -148,7 +167,7 @@ def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path):
     Fp_top5 = zscore_traces(Fp[top5_idx].astype(np.float32))  # (5, T)
 
     # ── population mean ± std (subsample 5K) ─────────────────────────
-    sub5k  = rng.choice(n_cells, size=min(5_000, n_cells), replace=False)
+    sub5k  = np.sort(rng.choice(pool, size=min(5_000, pool.size), replace=False))
     Ft_s   = Ft[sub5k].astype(np.float32)
     Fp_s   = Fp[sub5k].astype(np.float32)
     Ft_mean, Ft_std = Ft_s.mean(axis=0), Ft_s.std(axis=0)
@@ -156,8 +175,8 @@ def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path):
 
     # ── epoch lines ───────────────────────────────────────────────────
     ep = {
-        "drug start": (dr_s / (60 * sampling_rate_hz), "tomato"),
-        "drug end":   (dr_e / (60 * sampling_rate_hz), "steelblue"),
+        "drug start": (drug_on / (60 * sampling_rate_hz), "tomato"),
+        "drug end":   (int(drug_end) / (60 * sampling_rate_hz), "steelblue"),
     }
 
     def _add_epochs(ax):
@@ -169,7 +188,9 @@ def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path):
         2, 2, figsize=(16, 8),
         gridspec_kw={"height_ratios": [1, 1.4]},
     )
-    fig.suptitle(f"Decomposition QC: {expt_ID}", fontsize=12)
+    n_ex = 0 if valid is None else int((~valid).sum())
+    fig.suptitle(f"Decomposition QC: {expt_ID}  (cells shown: valid only; {n_ex:,} of {n_cells:,} "
+                 f"excluded by the cell filter)", fontsize=11)
     cmap = plt.cm.tab10
 
     # Row 0: population mean ± std
@@ -234,12 +255,15 @@ def _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path):
 # MAIN LOOP
 # ============================================================
 def main():
+    guard = RunGuard("decompose")
     print(f"Running decompose for {len(all_fish)} fish")
     print(f"  dir_voluseg  : {dir_voluseg}")
     print(f"  dir_analysis : {dir_analysis}")
     print(f"  window       : {f_tonic_window_size}s | percentile: {f_tonic_percentile}")
     print(f"  denom_mode   : {DENOM_MODE}")
     print(f"  n_jobs       : {N_JOBS}")
+    print(f"  epochs       : {EPOCHS.describe()}")
+    print(f"  cell filter  : {filter_params(cfg)}")
     print()
 
     for fish in all_fish:
@@ -253,7 +277,12 @@ def main():
         phasic_path  = fish_out / "f_phasic.npy"
         bg_path      = fish_out / "f_dark_scalar.npy"
 
-        try:
+        with guard.attempt(expt_ID):
+            require_paths(
+                [(fish_dir(dir_voluseg, fish) / "output" / "cells0_clean.hdf5", "run run_voluseg.py first"),
+                 (fish_dir(dir_voluseg, fish) / "output" / "volume0.hdf5",      "run run_voluseg.py first")],
+                f"{expt_ID}: voluseg output",
+            )
             # ----------------------------------------------------------
             # Step 0: estimate camera background F_dark
             # ----------------------------------------------------------
@@ -270,6 +299,9 @@ def main():
                 )
                 np.save(str(bg_path), np.array(f_dark, dtype=np.float32))
                 print(f"  ✅ F_dark = {f_dark:.2f} counts")
+                if not np.isfinite(f_dark) or f_dark <= 0:
+                    raise PipelineError(f"F_dark={f_dark} is not a positive number — "
+                                        f"check the corner patches / raw volume")
                 print(f"     top-left median:    {patch_medians['top_left']:.2f}")
                 print(f"     bottom-left median: {patch_medians['bottom_left']:.2f}")
 
@@ -281,6 +313,20 @@ def main():
             else:
                 data_array, _, _, _, _ = read_data(fish, dir_voluseg)
                 X = np.asarray(data_array, dtype=np.float32)
+                EPOCHS.check_recording(X.shape[1], f"{expt_ID} voluseg traces")
+                if X.shape[1] > EPOCHS.n_vols_required:
+                    guard.warn(expt_ID, f"{X.shape[1]} volumes recorded but config wash_end is "
+                                        f"{EPOCHS.n_vols_required}; extra volumes are kept but "
+                                        f"are outside every analysis window")
+
+                # how many samples does clip_min=0 truncate? (dim cells near F_dark)
+                frac_clipped = float(np.count_nonzero(X <= f_dark)) / X.size
+                print(f"  background clip: {100 * frac_clipped:.3f}% of samples <= F_dark "
+                      f"(set to 0)")
+                if frac_clipped > 0.05:
+                    guard.warn(expt_ID, f"{100 * frac_clipped:.1f}% of samples clipped at "
+                                        f"F_dark — dim cells are being truncated before the "
+                                        f"decomposition")
 
                 # subtract camera background before decomposition
                 X = subtract_background(X, f_dark, clip_min=0.0)
@@ -335,23 +381,38 @@ def main():
 
                 np.save(str(phasic_path), Fp)
                 print(f"  ✅ Saved F_phasic → {phasic_path}")
+                frac_nan = float(np.mean(~np.isfinite(Fp)))
+                print(f"  F_phasic non-finite fraction: {100 * frac_nan:.3f}% "
+                      f"(legacy denominator: NaN where F_tonic == 0)")
+                if frac_nan > 0.02:
+                    guard.warn(expt_ID, f"{100 * frac_nan:.1f}% of F_phasic is NaN/inf "
+                                        f"(F_tonic == 0 in many cells) — effect sizes for "
+                                        f"those cells will be NaN")
 
                 del X, Ft, Fp
                 gc.collect()
 
             # ----------------------------------------------------------
-            # Step 4: QC figure (always — loads from disk, never recomputes)
+            # Step 4: cell filter -> cell_valid.npy (always; skipped only when the saved mask
+            # was made from the same f_tonic, epochs and thresholds). F_tonic / F_phasic are
+            # never modified.
             # ----------------------------------------------------------
-            _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path)
+            valid, _, _ = ensure_cell_valid(fish_out, EPOCHS, cfg, overwrite=OVERWRITE_CELL_VALID)
+            n_ex = int((~valid).sum())
+            if n_ex > 0.01 * valid.size:
+                guard.warn(expt_ID, f"cell filter excludes {n_ex:,}/{valid.size:,} cells "
+                                    f"({100 * n_ex / valid.size:.2f}%) — more than 1%; check the "
+                                    f"F_dark / dim-cell clipping above before trusting this fish")
 
-        except Exception as e:
-            print(f"  ❌ {expt_ID} failed: {e}")
+            # ----------------------------------------------------------
+            # Step 5: QC figure (always — loads from disk, never recomputes)
+            # ----------------------------------------------------------
+            _plot_decompose_qc(expt_ID, fish_out, tonic_path, phasic_path, valid)
 
-        finally:
-            gc.collect()
+        gc.collect()
 
-    print("\nDecompose run complete.")
+    guard.finish()
 
 
 if __name__ == "__main__":
-    main()
+    run_main(main)
